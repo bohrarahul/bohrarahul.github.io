@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NexRemit Support — AI Connect Demo</title>
+<style>body{font-family:system-ui;margin:0;background:#f6f7fb;color:#172033}main{max-width:980px;margin:auto;padding:32px}header,.card{background:white;border-radius:18px;padding:24px;margin:16px 0;box-shadow:0 8px 30px #0001}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:11px;border-radius:10px;border:1px solid #ccd}button{background:#111827;color:white;cursor:pointer}button.secondary{background:white;color:#111}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:700px){.grid{grid-template-columns:1fr}}pre{white-space:pre-wrap;background:#0f172a;color:#dbeafe;padding:16px;border-radius:12px;overflow:auto}.warn{background:#fff7ed;border:1px solid #fdba74;padding:14px;border-radius:12px}</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorpass/aiconnect-elements@0.1/dist/aiconnect-elements.js" data-site-key="tpk_ZVomLDhbOvF5eSxTuy480o1Z" defer></script>
+</head><body><main>
+<header><p>TensorPass AI Connect demo</p><h1>Remittance support, with tools the visitor can audit</h1>
+<p>Ask about fees or a transfer status. Read-only tools run directly. Any action that could move money stops for explicit confirmation first.</p>
+<p class="warn"><strong>Demo data only.</strong> No real transfer, account, or money movement.</p></header>
+<div class="grid">
+<section class="card"><h2>1. Fee estimate tool</h2><label>Amount <input id="amount" type="number" value="500"></label>
+<label>Corridor <select id="corridor"><option>USD-INR</option><option>GBP-INR</option><option>AED-INR</option><option>USD-PKR</option></select></label>
+<button onclick="callTool('getFeeEstimate',{amount:+amount.value,corridor:corridor.value})">Run getFeeEstimate</button><pre id="feeOut">Result will appear here.</pre></section>
+<section class="card"><h2>2. Transfer status tool</h2><label>Status <select id="status"><option>pending</option><option>processing</option><option>sent</option><option>failed</option></select></label>
+<label>Reference <input id="reference" value="NX12345678"></label>
+<button onclick="callTool('explainTransferStatus',{status:status.value,reference:reference.value})">Run explainTransferStatus</button><pre id="statusOut">Result will appear here.</pre></section>
+</div>
+<section class="card"><h2>3. Confirmation before action</h2>
+<p>The model may propose a retry, but it cannot execute it silently. Review the masked reference, then confirm.</p>
+<button class="secondary" onclick="proposeRetry()">Model proposes retry</button>
+<div id="confirm" hidden><p id="confirmText"></p><button onclick="confirmRetry()">I confirm this demo retry</button> <button class="secondary" onclick="cancelRetry()">Cancel</button></div>
+<pre id="actionOut">No action taken.</pre></section>
+<section class="card"><h2>Audit log</h2><p>Every tool call, masked identifier, and result is visible to the visitor.</p><pre id="audit">[]</pre></section>
+<aiconnect-chat id="assistant" variant="popup" approval="ask" heading="Ask NexRemit support" intro="Ask about a fee estimate or transfer status. Demo data only." suggestions='["Estimate fee for sending 500 USD to India","What does pending transfer status mean?"]' system="You are NexRemit support demo. Use getFeeEstimate for fees and explainTransferStatus for status. Never invent a fee, rate, or status. Demo data only, no real money moves. Ask explicit confirmation before requestTransferRetry and never call it without the user confirming in this chat."></aiconnect-chat>
+</main><script>
+let pending=null; const auditLog=[]; const seenKeys=new Set();
+const corridors={'USD-INR':{feePct:0.6,minFee:2.99,fxMarginPct:0.8,eta:'Same day',rate:83.2},'GBP-INR':{feePct:0.5,minFee:1.99,fxMarginPct:0.7,eta:'Same day',rate:105.4},'AED-INR':{feePct:0.4,minFee:4.99,fxMarginPct:0.6,eta:'Minutes',rate:22.65},'USD-PKR':{feePct:0.9,minFee:3.99,fxMarginPct:1.1,eta:'1 business day',rate:278.5}};
+const statuses={pending:{label:'Pending',meaning:'We have your instruction but have not sent it to the payout partner yet.',next:'No action needed. We will update you when it moves to processing.',eta:'Usually within 2 hours'},processing:{label:'Processing',meaning:'The payout partner is validating recipient details and compliance checks.',next:'Check the recipient name matches their bank account exactly.',eta:'Usually 2-8 hours'},sent:{label:'Sent',meaning:'Funds have left us and are with the receiving bank.',next:'Ask recipient to check their account; bank posting can lag.',eta:'Same day to 1 business day'},failed:{label:'Failed',meaning:'The transfer could not be completed, often due to incorrect recipient details.',next:'Review masked recipient details, correct them, then explicitly confirm any retry.',eta:'Refund, if debited, typically 3-5 business days'}};
+const mask=ref=>'••••'+String(ref||'DEMO123456').slice(-4);
+function runLocalTool(name,args={}){
+ if(name==='getFeeEstimate'){const amount=Number(args.amount),corridor=String(args.corridor||'').toUpperCase(),c=corridors[corridor];if(!c)throw new Error('Unsupported corridor '+corridor);if(!Number.isFinite(amount)||amount<=0||amount>10000)throw new Error('Amount must be between 0 and 10000');const fee=Math.max(c.minFee,+(amount*c.feePct/100).toFixed(2));return{amount,corridor,fee,fxMarginPct:c.fxMarginPct,indicativeRate:c.rate,recipientReceives:+(((amount-fee)*c.rate*(1-c.fxMarginPct/100))).toFixed(2),eta:c.eta,disclaimer:'Demo estimate only. Final fee and rate must be confirmed on the review screen before any transfer.'}}
+ if(name==='explainTransferStatus'){const st=statuses[String(args.status||'').toLowerCase()];if(!st)throw new Error('Unknown status');return{reference:mask(args.reference),...st}}
+ if(name==='requestTransferRetry'){if(!args.reference||!args.idempotencyKey)throw new Error('reference and idempotencyKey required');if(seenKeys.has(args.idempotencyKey))return{status:'already_requested',reference:mask(args.reference),note:'Duplicate suppressed by idempotency key. Demo only, no money moved.'};seenKeys.add(args.idempotencyKey);return{status:'retry_queued_demo',reference:mask(args.reference),note:'Demo only, no real money moved.'}}
+ throw new Error('Unknown tool '+name)}
+function refreshAudit(){audit.textContent=JSON.stringify(auditLog,null,2)}
+async function callTool(name,args){let result;try{result=runLocalTool(name,args)}catch(e){result={error:e.message}}auditLog.push({at:new Date().toISOString(),tool:name,args:{...args,reference:args.reference?mask(args.reference):undefined},result});const text=JSON.stringify(result,null,2);if(name==='getFeeEstimate')feeOut.textContent=text;if(name==='explainTransferStatus')statusOut.textContent=text;if(name==='requestTransferRetry')actionOut.textContent=text;refreshAudit();return result}
+// Static-page AI Connect tools (no MCP server on GitHub Pages): docs tools property.
+document.querySelector('#assistant').tools={
+ async listTools(){return[
+  {name:'getFeeEstimate',description:'Estimate remittance fee, FX margin, recipient amount and ETA. Read-only demo; never creates a transfer.',inputSchema:{type:'object',properties:{amount:{type:'number'},corridor:{type:'string',enum:Object.keys(corridors)}},required:['amount','corridor']}},
+  {name:'explainTransferStatus',description:'Explain a transfer status in plain language with next step. Read-only demo.',inputSchema:{type:'object',properties:{status:{type:'string',enum:Object.keys(statuses)},reference:{type:'string'}},required:['status']}},
+  {name:'requestTransferRetry',description:'DEMO ONLY action. Requires explicit user confirmation and idempotency key; does not move real money.',inputSchema:{type:'object',properties:{reference:{type:'string'},idempotencyKey:{type:'string'}},required:['reference','idempotencyKey']}}]},
+ async callTool(name,args){return JSON.stringify(await callTool(name,args||{}))}};
+function proposeRetry(){pending={reference:reference.value,idempotencyKey:'demo-'+reference.value};confirm.hidden=false;confirmText.textContent=`Confirm demo retry for reference ••••${reference.value.slice(-4)}? This will not move real money.`;actionOut.textContent='Waiting for explicit user confirmation. Tool not called yet.'}
+async function confirmRetry(){confirm.hidden=true;await callTool('requestTransferRetry',pending)}
+function cancelRetry(){confirm.hidden=true;pending=null;actionOut.textContent='Cancelled by user. Tool was not called.'}
+refreshAudit();
+</script></body></html>
